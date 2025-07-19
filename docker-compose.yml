@@ -1,0 +1,114 @@
+version: '3.8'
+
+services:
+  # Backend API Service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: backend
+    container_name: 5g-rl-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./logs:/app/logs
+    environment:
+      - PYTHONPATH=/app
+    command: >
+      bash -c "
+        if [ ! -f /app/data/X_train.npy ]; then
+          echo 'Running data preprocessing...'
+          python data/preprocess_data.py
+        fi
+        &&
+        if [ ! -f /app/models/ppo_5g_kddi_final.zip ]; then
+          echo 'Running model training...'
+          python rl/train_rl.py
+        fi
+        &&
+        echo 'Starting FastAPI server...'
+        cd backend && uvicorn rl_api:app --host 0.0.0.0 --port 8000 --reload
+      "
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - 5g-rl-network
+
+  # Frontend Service
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: frontend
+    container_name: 5g-rl-frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000
+    command: npm start
+    depends_on:
+      - backend
+    networks:
+      - 5g-rl-network
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: 5g-rl-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend/build:/app/frontend/build:ro
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - 5g-rl-network
+
+  # Development with hot reload
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: 5g-rl-dev
+    ports:
+      - "80:80"
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./rl:/app/rl
+      - ./backend:/app/backend
+      - ./models:/app/models
+      - ./logs:/app/logs
+      - ./frontend:/app/frontend
+    environment:
+      - PYTHONPATH=/app
+      - NODE_ENV=development
+    command: ./start.sh
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - 5g-rl-network
+
+networks:
+  5g-rl-network:
+    driver: bridge
+
+volumes:
+  data:
+  models:
+  logs: 
